@@ -32,6 +32,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
+import numpy as np
+from sklearn.metrics import accuracy_score, mean_absolute_error, mean_squared_error
+
+from fusionflow.evaluation import PredictionEvidence
+from fusionflow.evaluation.paired import SUPPORTED_METRICS, prediction_fingerprint
 
 from fusionflow.executor.backends import SupportReport
 from fusionflow.executor.metrics import compute_metric, supported_metrics
@@ -73,6 +78,10 @@ class _ExecutionContext:
     source_index: Optional[pd.Index] = None
     dataset_fingerprint: Optional[Dict[str, Any]] = None
     split_fingerprint: Optional[Dict[str, Any]] = None
+    test_positions: Tuple[int, ...] = ()
+    labels: Tuple[Any, ...] = ()
+    predictions: Tuple[Any, ...] = ()
+    prediction_fingerprints: Dict[str, str] = field(default_factory=dict)
 
 
 class PandasExecutionError(RuntimeError):
@@ -134,18 +143,29 @@ class PandasBackend:
         return SupportReport(supported=True)
 
     def execute(self, plan: ExecutionPlan) -> RunResult:
-        result, _ = self._execute_plan(plan, capture=False)
+        result, _, _ = self._execute_plan(plan, capture=False)
         return result
 
     def execute_with_manifest(self, plan: ExecutionPlan) -> tuple[RunResult, Optional[RunManifest]]:
         """Execute once and capture observed evidence; failed runs have no manifest."""
-        return self._execute_plan(plan, capture=True)
+        result, manifest, _ = self._execute_plan(plan, capture=True)
+        return result, manifest
 
-    def _execute_plan(self, plan: ExecutionPlan, *, capture: bool) -> tuple[RunResult, Optional[RunManifest]]:
+    def execute_with_evidence(self, plan: ExecutionPlan, *, protocol_id: str) -> tuple[RunResult, Optional[RunManifest], dict[str, PredictionEvidence]]:
+        """Execute once and return private prediction evidence for supported metrics.
+
+        ``protocol_id`` is a caller label for the evaluation design, not proof of
+        independence or an automatic approval. Raw predictions are not persisted.
+        """
+        if not isinstance(protocol_id, str) or not protocol_id.strip():
+            raise ValueError("An explicit evaluation protocol ID is required.")
+        return self._execute_plan(plan, capture=True, protocol_id=protocol_id)
+
+    def _execute_plan(self, plan: ExecutionPlan, *, capture: bool, protocol_id: Optional[str] = None) -> tuple[RunResult, Optional[RunManifest], dict[str, PredictionEvidence]]:
         def failure(detail):
             return RunResult(experiment=plan.experiment_name, backend=self.name,
                              status=RunStatus.FAILED, ir_version=plan.ir_version,
-                             detail=detail), None
+                             detail=detail), None, {}
 
         report = self.supports(plan)
         if not report.supported:
@@ -157,6 +177,12 @@ class PandasBackend:
             for op in plan.all_ops:
                 self._dispatch(op, ctx, plan)
             manifest = self._build_manifest(plan, ctx) if capture else None
+            evidence = {}
+            if manifest is not None and protocol_id is not None:
+                evidence = {metric: PredictionEvidence(
+                    manifest, metric=metric, test_positions=ctx.test_positions,
+                    y_true=ctx.labels, y_pred=ctx.predictions, protocol_id=protocol_id,
+                ) for metric in ctx.prediction_fingerprints}
         except PandasExecutionError as exc:
             return failure(str(exc))
         except (OSError, KeyError, ValueError, ImportError) as exc:
@@ -170,7 +196,7 @@ class PandasBackend:
             ir_version=plan.ir_version,
             metrics=dict(ctx.metrics),
             detail=f"Executed {len(plan.all_ops)} ops; checkpoints={ctx.checkpoints}",
-        ), manifest
+        ), manifest, evidence
 
     def _build_manifest(self, plan: ExecutionPlan, ctx: _ExecutionContext) -> RunManifest:
         assert ctx.dataset_fingerprint is not None and ctx.split_fingerprint is not None
@@ -193,7 +219,8 @@ class PandasBackend:
                            "requested_num_threads": self.requested_num_threads,
                            "evaluation": "shuffled_holdout", "train_ratio": ctx.train_ratio,
                            "target": ctx.target, "features": list(ctx.features or ()),
-                           "metric_names": list(plan.metrics)},
+                           "metric_names": list(plan.metrics),
+                           "prediction_fingerprints": ctx.prediction_fingerprints},
             metrics=ctx.metrics,
         )
 
@@ -302,8 +329,9 @@ class PandasBackend:
             assert ctx.source_index is not None
             # Convert preserved source labels back to zero-based row positions,
             # before reset_index discards the membership evidence.
+            ctx.test_positions = tuple(int(pos) for pos in ctx.source_index.get_indexer(test.index))
             ctx.split_fingerprint = fingerprint_split(
-                ctx.source_index.get_indexer(train.index), ctx.source_index.get_indexer(test.index),
+                ctx.source_index.get_indexer(train.index), ctx.test_positions,
                 row_count=len(ctx.source_index),
             )
         ctx.train_df = train.reset_index(drop=True)
@@ -325,7 +353,24 @@ class PandasBackend:
             )
         X_test = ctx.test_df[list(ctx.features)]
         y_true = ctx.test_df[ctx.target]
-        for metric_name in op.metrics:
-            ctx.metrics[metric_name] = float(
-                compute_metric(metric_name, ctx.model, X_test, y_true)
-            )
+        if ctx.capture and SUPPORTED_METRICS.intersection(op.metrics):
+            # Use the exact predictions that contribute to the recorded scores.
+            predictions = ctx.model.predict(X_test)
+            ctx.labels = tuple(y_true.tolist())
+            ctx.predictions = tuple(predictions.tolist())
+            for metric_name in op.metrics:
+                if metric_name == "accuracy":
+                    value = accuracy_score(y_true, predictions)
+                elif metric_name == "mae":
+                    value = mean_absolute_error(y_true, predictions)
+                elif metric_name == "rmse":
+                    value = np.sqrt(mean_squared_error(y_true, predictions))
+                else:
+                    value = compute_metric(metric_name, ctx.model, X_test, y_true)
+                ctx.metrics[metric_name] = float(value)
+                if metric_name in SUPPORTED_METRICS:
+                    ctx.prediction_fingerprints[metric_name] = prediction_fingerprint(
+                        metric_name, ctx.test_positions, ctx.labels, ctx.predictions)
+        else:
+            for metric_name in op.metrics:
+                ctx.metrics[metric_name] = float(compute_metric(metric_name, ctx.model, X_test, y_true))

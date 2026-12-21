@@ -98,5 +98,6 @@ API is `RunManifest.from_json` plus `compare_manifests`.
 Matching dataset bytes and split positions does not prove equivalent labels,
 feature engineering, metric configuration, independence or statistical model
 improvement. The environment snapshot is not a full lockfile and does not
-promise cross-machine bitwise reproducibility. Fair comparison, confidence
-intervals, cryptographic signing and evidence-backed promotion are future work.
+promise cross-machine bitwise reproducibility. The [paired evaluation preview](paired-evaluation.md) assesses fixed holdout
+predictions under explicit assumptions. Cryptographic signing and automated
+promotion remain future work.

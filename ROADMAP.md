@@ -33,6 +33,12 @@ Targeted for v0.5.0 final:
 
 **Explicitly deferred** (not v0.5): Spark backend, multi-dataset joins, `.exe` builds, W&B integration, advanced LSP (hover/completion), online-learning hooks.
 
+## v0.6 (research preview)
+
+- [ ] Paired holdout evidence assessment (accuracy, MAE, RMSE; review and independent validation pending)
+- [ ] Broader evaluation protocols (grouped and temporal data)
+- [ ] Human-reviewed promotion records; no automatic deployment
+
 ## v1.0.0 (future)
 
 - IR frozen forever (semver promise)

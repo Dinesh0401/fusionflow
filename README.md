@@ -65,6 +65,12 @@ model promotion. See [the guide](docs/reproducibility.md) and
 [Python-only example](examples/python_manifest.py). Available in development,
 not yet a stable PyPI release.
 
+## Research preview: paired evaluation
+
+Compare aligned holdout predictions with paired bootstrap uncertainty and explicit
+abstention. The preview supports accuracy, MAE and RMSE and never automatically
+promotes models. See [paired evaluation](docs/paired-evaluation.md).
+
 ## ✨ Core Ideas 
 
 * **Temporal Specification Language (TSL)**

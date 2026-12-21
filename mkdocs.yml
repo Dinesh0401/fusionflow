@@ -43,6 +43,7 @@ nav:
   - IR Specification (v0.4): ir-spec-v0.4.md
   - Backends: backends.md
   - Experiment manifests: reproducibility.md
+  - Paired evaluation (preview): paired-evaluation.md
   - Design:
       - Visualize Design: visualize-design.md
       - Research Paper Outline: paper-outline.md
