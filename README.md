@@ -117,6 +117,7 @@ pipeline churn_features
     derive spend_per_day = amount / days
     select [spend_per_day, age, tenure]
     target churned
+    split 0.8
 end
 
 model rf_v1
