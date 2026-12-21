@@ -42,6 +42,7 @@ nav:
   - CLI Reference: cli.md
   - IR Specification (v0.4): ir-spec-v0.4.md
   - Backends: backends.md
+  - Experiment manifests: reproducibility.md
   - Design:
       - Visualize Design: visualize-design.md
       - Research Paper Outline: paper-outline.md

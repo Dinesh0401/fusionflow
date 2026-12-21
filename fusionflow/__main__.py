@@ -291,6 +291,10 @@ def handle_run_executor(argv: Sequence[str]) -> int:
         help="Write RunResult JSON to this file. If omitted, JSON goes to stdout.",
     )
     parser.add_argument(
+        "--manifest", dest="manifest_path", default=None,
+        help="Write a new observed run manifest (Pandas only; refuses overwrite).",
+    )
+    parser.add_argument(
         "--data-root",
         dest="data_root",
         default=None,
@@ -304,6 +308,14 @@ def handle_run_executor(argv: Sequence[str]) -> int:
     )
 
     args = parser.parse_args(list(argv))
+    if args.manifest_path:
+        manifest_path = Path(args.manifest_path)
+        if args.backend != "pandas":
+            print("Error: --manifest requires the pandas backend.", file=sys.stderr)
+            return 2
+        if manifest_path.exists() or (args.out_path and manifest_path.resolve() == Path(args.out_path).resolve()):
+            print("Error: manifest output must be a new path distinct from --out.", file=sys.stderr)
+            return 2
 
     try:
         spec_path = Path(args.file)
@@ -360,7 +372,11 @@ def handle_run_executor(argv: Sequence[str]) -> int:
 
     # Execute.
     try:
-        result = backend.execute(plan)
+        manifest = None
+        if args.manifest_path:
+            result, manifest = backend.execute_with_manifest(plan)
+        else:
+            result = backend.execute(plan)
     except Exception as exc:
         print(f"Error: backend raised during execution: {exc}", file=sys.stderr)
         return 1
@@ -384,6 +400,15 @@ def handle_run_executor(argv: Sequence[str]) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
+    # Preserve the existing result JSON contract. Manifest is a separate artifact.
+    if args.manifest_path and manifest is not None:
+        try:
+            with Path(args.manifest_path).open("x", encoding="utf-8") as stream:
+                stream.write(manifest.to_json() + "\n")
+        except OSError as exc:
+            print(f"Error: cannot save manifest: {exc}", file=sys.stderr)
+            return 1
+
     # Emit JSON.
     json_output = result.to_json()
     if args.out_path:
@@ -397,6 +422,35 @@ def handle_run_executor(argv: Sequence[str]) -> int:
             print(f"Run failed: {result.detail}", file=sys.stderr)
         return 1
     return 0
+
+
+def handle_manifest(argv: Sequence[str]) -> int:
+    """Inspect manifest integrity or compare two records without running a model."""
+    from dataclasses import asdict
+    from fusionflow.reproducibility import RunManifest, compare_manifests
+
+    parser = argparse.ArgumentParser(description="FusionFlow experiment manifest tools")
+    subparsers = parser.add_subparsers(dest="action", required=True)
+    check = subparsers.add_parser("check", help="Validate the schema and content checksum")
+    check.add_argument("file")
+    compare = subparsers.add_parser("compare", help="Compare manifest fields (not performance validity)")
+    compare.add_argument("before")
+    compare.add_argument("after")
+    args = parser.parse_args(list(argv))
+    try:
+        if args.action == "check":
+            record = RunManifest.from_json(Path(args.file).read_text(encoding="utf-8"))
+            print(json.dumps({"integrity": "valid", "manifest_id": record.manifest_id,
+                              "provenance": record.payload["provenance"]}))
+            return 0
+        a = RunManifest.from_json(Path(args.before).read_text(encoding="utf-8"))
+        b = RunManifest.from_json(Path(args.after).read_text(encoding="utf-8"))
+        result = compare_manifests(a, b)
+        print(json.dumps(asdict(result), indent=2))
+        return 0 if result.identical else 1
+    except (ValueError, OSError) as exc:
+        print(f"Error: invalid manifest: {exc}", file=sys.stderr)
+        return 2
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -417,6 +471,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if argv and argv[0] == "visualize":
         return handle_visualize(argv[1:])
+
+    if argv and argv[0] == "manifest":
+        return handle_manifest(argv[1:])
 
     return handle_run(argv)
 

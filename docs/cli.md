@@ -1,6 +1,6 @@
 # CLI Reference
 
-The `fusionflow` CLI has four subcommands plus a v0.3-compatible bare-run mode.
+The `fusionflow` CLI provides execution, compilation, comparison and visualization subcommands plus a v0.3-compatible bare-run mode.
 
 ## `fusionflow run <file>`
 
@@ -13,6 +13,7 @@ Execute one experiment from a `.ff` file via the chosen backend.
 | `--seed <int>` | `42` | Random seed for `train_test_split` and stochastic models |
 | `--num-threads <int>` | `1` | Threads for numpy/sklearn parallelism (`1` for determinism) |
 | `--out <path>` | stdout | Write `RunResult.to_json()` to this file |
+| `--manifest <path>` | off | Write a new observed manifest (Pandas only) |
 | `--data-root <path>` | `<.ff file's directory>` | Base for resolving `DatasetSpec.source` paths |
 | `--mlflow` | off | Log run to MLflow (requires `pip install fusionflow[mlflow]`) |
 
@@ -81,3 +82,7 @@ fusionflow --version
 ```
 
 In v0.5 this bare-run mode will likely be deprecated in favor of explicit subcommands.
+
+## `fusionflow manifest check/compare`
+
+Check a manifest checksum and compare two records without re-running ML. See [Experiment manifests](reproducibility.md) for schema, examples and limitations.
