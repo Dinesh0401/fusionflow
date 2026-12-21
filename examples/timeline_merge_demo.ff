@@ -42,6 +42,6 @@ timeline improvement_branch
 end
 
 merge improvement_branch into main
-    because "Improved RMSE with tighter split; checkpoint enables analysis"
+    because "Propose comparison; changed split means metrics are not directly comparable"
     strategy prefer_metrics rmse
 end

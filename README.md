@@ -157,7 +157,7 @@ timeline v2 "Interaction features"
 end
 
 merge v2 into main
-    because "Improved f1 without accuracy loss"
+    because "Propose evaluating the interaction feature"
     strategy prefer_metrics f1
 end
 ```
@@ -165,7 +165,7 @@ end
 Rules:
 
 * Timelines never mutate history
-* Merges are explicit and justified
+* Merges are explicit and justified; current `prefer_metrics` is structural (metric declarations, not scores). A merge declaration does not verify a model improvement.
 * Lineage and types are validated
 
 ---

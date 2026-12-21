@@ -83,12 +83,12 @@ timeline v2 "Feature exploration"
 end
 
 merge v2 into main
-    because "Improved f1 by +4.2% without accuracy loss"
+    because "Propose evaluating the interaction feature"
     strategy prefer_metrics f1
 end
 ```
 
-Timelines stage experiments in isolation. Merges require a human-readable justification plus a merge strategy that tooling can enforce.
+Timelines stage experiments in isolation. Merges record a human-readable justification and strategy. The current structural IR merge helper does not execute experiments or compare measured metric scores. Evidence-backed promotion remains future work.
 
 ## Execution Model
 
