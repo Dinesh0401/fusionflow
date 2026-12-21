@@ -8,7 +8,7 @@ Execute one experiment from a `.ff` file via the chosen backend.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--experiment <name>` | first found | Which experiment to execute |
+| `--experiment <name>` | first found | Which experiment to execute; use `timeline:experiment` when names repeat |
 | `--backend pandas\|noop` | `pandas` | Backend to use |
 | `--seed <int>` | `42` | Random seed for `train_test_split` and stochastic models |
 | `--num-threads <int>` | `1` | Threads for numpy/sklearn parallelism (`1` for determinism) |
@@ -32,6 +32,8 @@ fusionflow run my_spec.ff --backend pandas --seed 42 --out runs/today.json --dat
 
 # Multiple experiments in one file? Pick one
 fusionflow run my_spec.ff --experiment alt_baseline
+# Explicitly select a timeline when experiments share a name
+fusionflow run my_spec.ff --experiment improvement_branch:baseline
 
 # Skip execution to validate the IR plan only
 fusionflow run my_spec.ff --backend noop

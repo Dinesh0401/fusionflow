@@ -16,6 +16,19 @@ The reference backend. Loads CSV/Parquet via pandas, applies pipeline ops via `D
 fusionflow run my_spec.ff --backend pandas --seed 42
 ```
 
+### Evaluation contract (v0.5)
+
+The Pandas backend requires an explicit `split` ratio. A missing split now
+returns a failed run instead of evaluating on its training data. All row
+transformations (including timeline extensions) are applied before splitting;
+the last declared split ratio wins. This keeps feature and filter changes from
+being silently ignored. The target cannot be explicitly included in features.
+
+Old specifications without a split still compile; add `split 0.8` before
+executing them. This is a shuffled holdout, not a time-series or group-aware
+split. Users must still avoid leakage through derived features, duplicate
+observations, and target-dependent filtering.
+
 ### `noop`
 
 Validates the plan without executing anything. Useful for IR validation in CI.
@@ -52,7 +65,7 @@ Unknown param keys raise `UnknownModelTypeError` — your `.ff` file's intent is
 
 ## Determinism contract
 
-Two `fusionflow run` invocations with the same `--seed` and `--num-threads 1` produce **byte-identical** `RunResult.to_json()` output. Verified by `tests/test_determinism.py` (cross-process subprocess hash comparison).
+Two `fusionflow run` invocations with the same `--seed` and `--num-threads 1` produce **byte-identical** `RunResult.to_json()` output within the same dependency and execution environment. Verified by `tests/test_determinism.py` (cross-process subprocess hash comparison).
 
 ## Writing a custom backend (preview)
 

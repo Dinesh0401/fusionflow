@@ -14,15 +14,14 @@ with the same seed produce byte-identical ``RunResult.to_json()`` output.
 Path resolution: ``DatasetSpec.source`` is treated as a path relative to the
 current working directory. Override by passing ``data_root`` to the constructor.
 
-Convention for op order: ``split`` should be the last data-transformation op
-before train/eval. Ops AFTER ``split`` (other than ``features``/``target``,
-which only set context metadata) will not transform the resulting train/test
-frames in v0.4. ``checkpoint`` is a no-op for v0.4 (logged for traceability).
+``split`` declares the holdout policy rather than immediately splitting rows.
+The final declared ratio (including timeline overrides) is applied after all
+pipeline transformations, immediately before training. ``checkpoint`` remains
+a trace marker, not a persisted snapshot.
 
-If ``FeaturesOp`` is missing, the backend defaults to "all columns except
-target". If ``SplitOp`` is missing, the entire dataset is used as both train
-and test (bad ML practice but executable). If ``TargetOp`` is missing, the
-backend fails the run with a clear error.
+Execution requires an explicit split and target. Without ``FeaturesOp``, all
+columns except the target are used. Explicit features must not include the
+target. This guards against direct label leakage, not all forms of leakage.
 """
 
 from __future__ import annotations
@@ -60,6 +59,7 @@ class _ExecutionContext:
     df: Optional[pd.DataFrame] = None
     train_df: Optional[pd.DataFrame] = None
     test_df: Optional[pd.DataFrame] = None
+    train_ratio: Optional[float] = None
     features: Optional[Tuple[str, ...]] = None
     target: Optional[str] = None
     model: Any = None
@@ -229,17 +229,9 @@ class PandasBackend:
         ctx.target = op.field
 
     def _apply_split(self, op: SplitOp, ctx: _ExecutionContext) -> None:
-        from sklearn.model_selection import train_test_split
-
-        assert ctx.df is not None
-        train, test = train_test_split(
-            ctx.df,
-            train_size=op.train_ratio,
-            random_state=self.seed,
-            shuffle=True,
-        )
-        ctx.train_df = train.reset_index(drop=True)
-        ctx.test_df = test.reset_index(drop=True)
+        if not 0 < op.train_ratio < 1:
+            raise PandasExecutionError("The `split` train ratio must be between 0 and 1.")
+        ctx.train_ratio = op.train_ratio
 
     def _apply_train(
         self, op: TrainOp, ctx: _ExecutionContext, plan: ExecutionPlan
@@ -248,16 +240,25 @@ class PandasBackend:
             raise PandasExecutionError(
                 "Cannot train: no `target` op was declared in the pipeline."
             )
-        # If no split, use the full df as both train and test.
-        if ctx.train_df is None:
-            assert ctx.df is not None
-            ctx.train_df = ctx.df.copy()
-            ctx.test_df = ctx.df.copy()
-        # If no features, use all columns except target.
-        if ctx.features is None:
-            ctx.features = tuple(
-                c for c in ctx.train_df.columns if c != ctx.target
+        if ctx.train_ratio is None:
+            raise PandasExecutionError(
+                "Cannot train: declare `split` (e.g. `split 0.8`) for held-out evaluation."
             )
+        assert ctx.df is not None
+        # Resolve features against the final transformed frame, not a stale split.
+        if ctx.features is None:
+            ctx.features = tuple(c for c in ctx.df.columns if c != ctx.target)
+        if ctx.target in ctx.features:
+            raise PandasExecutionError("Target column must not also appear in features.")
+        if not ctx.features or len(set(ctx.features)) != len(ctx.features):
+            raise PandasExecutionError("Features must be nonempty and contain no duplicates.")
+        from sklearn.model_selection import train_test_split
+
+        train, test = train_test_split(
+            ctx.df, train_size=ctx.train_ratio, random_state=self.seed, shuffle=True,
+        )
+        ctx.train_df = train.reset_index(drop=True)
+        ctx.test_df = test.reset_index(drop=True)
         X_train = ctx.train_df[list(ctx.features)]
         y_train = ctx.train_df[ctx.target]
         ctx.model = build_model(plan.model.type_name, plan.model.params, seed=self.seed)

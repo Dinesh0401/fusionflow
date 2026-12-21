@@ -264,7 +264,7 @@ def handle_run_executor(argv: Sequence[str]) -> int:
         "--experiment",
         dest="experiment",
         default=None,
-        help="Experiment name. Defaults to the first experiment found.",
+        help="Experiment name or timeline:experiment. Defaults to the first experiment found.",
     )
     parser.add_argument(
         "--backend",
@@ -327,16 +327,18 @@ def handle_run_executor(argv: Sequence[str]) -> int:
         return 1
 
     if args.experiment is None:
-        experiment_name = discovered[0][1]
+        timeline_name, name = discovered[0]
+        experiment_name = f"{timeline_name}:{name}"
     else:
         experiment_name = args.experiment
-        available = [name for _, name in discovered]
-        if experiment_name not in available:
-            print(
-                f"Error: experiment '{experiment_name}' not found. "
-                f"Available: {sorted(available)}",
-                file=sys.stderr,
-            )
+        if ":" in experiment_name:
+            matches = [pair for pair in discovered if ":".join(pair) == experiment_name]
+        else:
+            matches = [pair for pair in discovered if pair[1] == experiment_name]
+        if len(matches) != 1:
+            available = sorted(":".join(pair) for pair in discovered)
+            reason = "ambiguous" if matches else "not found"
+            print(f"Error: experiment {experiment_name!r} {reason}. Available: {available}", file=sys.stderr)
             return 2
 
     # Build the plan.

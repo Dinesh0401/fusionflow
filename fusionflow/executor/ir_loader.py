@@ -95,21 +95,34 @@ def _load_model(ir: Dict[str, Any], model_name: str) -> ModelSpec:
     )
 
 
-def _find_experiment(ir: Dict[str, Any], experiment_name: str) -> Tuple[str, Dict[str, Any]]:
-    """Locate experiment by name across main + sub-timelines. Returns (timeline_name, payload)."""
-    main_experiments = ir.get("experiments", {})
-    if experiment_name in main_experiments:
-        return ("main", main_experiments[experiment_name])
-    for tl_name, tl_payload in ir.get("timelines", {}).items():
-        tl_experiments = tl_payload.get("experiments", {})
-        if experiment_name in tl_experiments:
-            return (tl_name, tl_experiments[experiment_name])
+def _find_experiment(ir: Dict[str, Any], experiment_name: str) -> Tuple[str, str, Dict[str, Any]]:
+    """Resolve a unique name or an explicit ``timeline:experiment`` selector."""
+    timelines = {"main": ir.get("experiments", {})}
+    timelines.update({
+        name: payload.get("experiments", {})
+        for name, payload in ir.get("timelines", {}).items()
+        if name != "main"
+    })
+    if ":" in experiment_name:
+        timeline, name = experiment_name.split(":", 1)
+        if name in timelines.get(timeline, {}):
+            return timeline, name, timelines[timeline][name]
+    else:
+        matches = [(timeline, experiment_name, experiments[experiment_name])
+                   for timeline, experiments in timelines.items()
+                   if experiment_name in experiments]
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            choices = ", ".join(sorted(f"{timeline}:{name}" for timeline, name, _ in matches))
+            raise IRLoadError(f"Ambiguous experiment {experiment_name!r}; use one of: {choices}")
     raise IRLoadError(f"Experiment {experiment_name!r} not found in IR")
 
 
 def load_plan(ir: Dict[str, Any], experiment_name: str) -> ExecutionPlan:
     """Build an ExecutionPlan for one experiment from an IR dict.
 
+    Use ``timeline:experiment`` to resolve duplicate experiment names.
     Supports IR versions 0.3 and 0.4. If ``ir_version`` is absent (i.e. legacy
     v0.3 IR predating the field), the loader assumes "0.3" and rejects any
     v0.4-only operations (``where``, ``split``, ``features``, ``checkpoint``).
@@ -125,7 +138,7 @@ def load_plan(ir: Dict[str, Any], experiment_name: str) -> ExecutionPlan:
             f"Supported: {sorted(SUPPORTED_IR_VERSIONS)}"
         )
 
-    timeline, exp_payload = _find_experiment(ir, experiment_name)
+    timeline, experiment_name, exp_payload = _find_experiment(ir, experiment_name)
 
     # Defensive check: v0.3 IR must not contain v0.4-only ops (e.g., from hand-editing)
     if ir_version == "0.3":

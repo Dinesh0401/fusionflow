@@ -17,7 +17,7 @@ Datasets carry versions. Pipelines reference dataset versions. Timelines branch 
 
 ## 3. Determinism > speed
 
-Given the same seed + same fixture, two runs must produce byte-identical `RunResult.to_json()` output. This is enforced by `tests/test_determinism.py` (subprocess hash test). If a backend can't be deterministic, that's a backend bug, not an acceptable tradeoff.
+Given the same seed, fixture, dependency versions and execution environment, two runs must produce byte-identical `RunResult.to_json()` output. Cross-environment numerical checks use explicit tolerances; bitwise equality across platforms is not promised. This is enforced by `tests/test_determinism.py` (subprocess hash test). If a backend can't be deterministic, that's a backend bug, not an acceptable tradeoff.
 
 ## 4. Additive evolution
 

@@ -91,14 +91,14 @@ def execute_cell(
         # Pick first experiment from main timeline, then sub-timelines
         main = runtime.timelines.get("main")
         if main and main.experiments:
-            experiment_name = next(iter(main.experiments))
+            experiment_name = f"main:{next(iter(main.experiments))}"
         else:
             for tl_name in sorted(runtime.timelines):
                 if tl_name == "main":
                     continue
                 tl = runtime.timelines[tl_name]
                 if tl.experiments:
-                    experiment_name = next(iter(tl.experiments))
+                    experiment_name = f"{tl_name}:{next(iter(tl.experiments))}"
                     break
         if experiment_name is None:
             raise ValueError("No experiments found in the cell.")
