@@ -48,6 +48,23 @@ See [`docs/getting-started.md`](docs/getting-started.md), [`docs/cli.md`](docs/c
 
 ---
 
+## Development preview: reproducibility manifests
+
+Use FusionFlow alongside your existing Python/scikit-learn code, or capture
+an observed `.ff` execution with:
+
+```bash
+fusionflow run examples/iris.ff --manifest run.json
+fusionflow manifest check run.json
+```
+
+The new `fusionflow.reproducibility` API records dataset hashes, split identity,
+model parameters, environment and metrics. The manifest checksums and semantic
+comparisons describe evidence; they do not guarantee reproducibility or valid
+model promotion. See [the guide](docs/reproducibility.md) and
+[Python-only example](examples/python_manifest.py). Available in development,
+not yet a stable PyPI release.
+
 ## ✨ Core Ideas 
 
 * **Temporal Specification Language (TSL)**

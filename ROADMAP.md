@@ -15,7 +15,7 @@ A living document. Updated when priorities shift.
 
 ## v0.5.0-dev0 (current)
 
-**Theme:** Distributed and Diagnosable.
+**Theme:** Reliable and Python-first (revised in RFC #12).
 
 Shipped in dev0:
 - [x] Merge algorithm wired (real conflict detection + 3 strategies)
@@ -24,13 +24,14 @@ Shipped in dev0:
 - [x] Contributor + adoption infrastructure (this PR)
 
 Targeted for v0.5.0 final:
-- [ ] `join` keyword (multi-dataset support)
-- [ ] Spark backend on the same IR
+- [ ] Held-out correctness + timeline identity (PR #13; CI/review gate)
+- [ ] Versioned run manifests + Python capture API (development preview; CI/review gate)
+- [ ] User quickstart and beta adoption study
 - [x] `fusionflow visualize` — timeline DAG / experiment graph (mermaid / dot / html) (see [`docs/visualize-design.md`](docs/visualize-design.md))
 - [ ] Basic LSP (diagnostics + go-to-def) for VS Code v0.3.0
 - [ ] mkdocs docs site at GitHub Pages
 
-**Explicitly deferred** (not v0.5): `.exe` builds, W&B integration, advanced LSP (hover/completion), online-learning hooks.
+**Explicitly deferred** (not v0.5): Spark backend, multi-dataset joins, `.exe` builds, W&B integration, advanced LSP (hover/completion), online-learning hooks.
 
 ## v1.0.0 (future)
 

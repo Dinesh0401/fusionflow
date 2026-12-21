@@ -66,7 +66,7 @@ fusionflow visualize churn.ff --format html --out report.html
 
 - **Time is first-class.** Datasets carry versions; timelines branch and merge with justifications.
 - **The IR is the contract.** `.ff` compiles to a deterministic JSON IR. Backends consume IR only — so the language evolves without breaking execution.
-- **Determinism.** Same seed + same data = byte-identical results, verified across processes.
+- **Determinism.** Same seed, data and execution environment can produce byte-identical results, tested across processes.
 - **Semantic diff and merge.** Compare and combine experiments by structure, not by text.
 
 ## Where to go next
@@ -81,3 +81,5 @@ fusionflow visualize churn.ff --format html --out report.html
 FusionFlow is at **v0.5.0-dev0**. The grammar is frozen for the v0.5 cycle. See the
 [GitHub repository](https://github.com/Dinesh0401/fusionflow) for the roadmap, contribution
 guide, and design principles.
+
+- **[Experiment manifests](reproducibility.md)** — capture and compare evidence for existing Python code and `.ff` runs.
