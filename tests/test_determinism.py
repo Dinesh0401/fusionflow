@@ -5,7 +5,6 @@ twice and assert byte-identical stdout. Same-process determinism is already
 covered by tests/test_executor_pandas.py -- this file proves the contract holds
 across process boundaries (the real-world reproducibility test)."""
 
-import hashlib
 import json
 import os
 import subprocess
@@ -50,10 +49,6 @@ def _run_once(env_overrides: dict | None = None) -> str:
     return result.stdout
 
 
-def _sha256(s: str) -> str:
-    return hashlib.sha256(s.encode("utf-8")).hexdigest()
-
-
 def test_two_subprocess_runs_produce_byte_identical_output():
     """The headline determinism contract: same seed + same fixture -> same bytes."""
     first = _run_once()
@@ -69,25 +64,16 @@ def test_subprocess_output_is_valid_json():
     assert "rmse" in parsed["metrics"]
 
 
-def test_subprocess_hash_matches_pinned_value():
-    """Pin the SHA-256 of the expected output. If sklearn changes default
-    behavior, this test fails LOUDLY (which is the signal we want)."""
-    output = _run_once()
-    digest = _sha256(output)
-    # The pinned hash is computed on this machine + sklearn version + pandas version.
-    # On other environments this may differ -- that is the intended signal that the
-    # determinism guarantee is environment-bound. Skip if we don't have a recorded value.
-    parsed = json.loads(output)
+def test_subprocess_metrics_match_numeric_reference():
+    """Pin numerical correctness separately from same-environment byte reproducibility."""
+    parsed = json.loads(_run_once())
     assert isinstance(parsed["metrics"]["rmse"], float)
     assert isinstance(parsed["metrics"]["mae"], float)
-    # Lock these golden values: any drift in sklearn/numpy that changes them indicates
-    # we need to rebuild the pinned hash and announce it as a determinism breakpoint.
-    assert parsed["metrics"]["rmse"] == 100.93763059566317, \
-        f"RMSE drifted to {parsed['metrics']['rmse']} -- sklearn/numpy/pandas may have changed"
-    assert parsed["metrics"]["mae"] == 88.63048903252889, \
-        f"MAE drifted to {parsed['metrics']['mae']} -- sklearn/numpy/pandas may have changed"
-    # Don't pin SHA -- it's also sensitive to whitespace/encoding which json.dumps handles
-    # but might vary across platforms. Pinning floats is the load-bearing assertion.
+    # BLAS and dependency versions can differ at the last floating-point bits.
+    # Keep tight tolerances while the separate subprocess test enforces exact
+    # bytes for repeated runs in one environment.
+    assert parsed["metrics"]["rmse"] == pytest.approx(100.93763059566317, rel=1e-10, abs=1e-9)
+    assert parsed["metrics"]["mae"] == pytest.approx(88.63048903252889, rel=1e-10, abs=1e-9)
 
 
 def test_run_context_thread_pinning_idempotent():

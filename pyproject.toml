@@ -32,6 +32,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
+    "ipython>=8.0.0",  # integration test exercises real IPython magic registration
+    "pyyaml>=6.0",  # documentation navigation tests
     "black>=22.0.0",
     "mypy>=0.950",
     "ruff>=0.4",

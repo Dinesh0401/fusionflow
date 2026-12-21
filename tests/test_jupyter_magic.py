@@ -44,8 +44,8 @@ def test_execute_cell_runs_inline_spec():
     assert "rmse" in result.index
     assert "mae" in result.index
     # Determinism: matches the pinned values from earlier tasks
-    assert result["rmse"] == 100.93763059566317
-    assert result["mae"] == 88.63048903252889
+    assert result["rmse"] == pytest.approx(100.93763059566317, rel=1e-10, abs=1e-9)
+    assert result["mae"] == pytest.approx(88.63048903252889, rel=1e-10, abs=1e-9)
     # The full RunResult is attached for advanced users
     assert result._fusionflow_run_result.status.value == "success"
 
