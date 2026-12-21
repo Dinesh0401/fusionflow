@@ -26,7 +26,8 @@ target. This guards against direct label leakage, not all forms of leakage.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -50,6 +51,9 @@ from fusionflow.executor.plan import (
     WhereOp,
 )
 from fusionflow.executor.run_result import RunResult, RunStatus
+from fusionflow.reproducibility.manifest import (
+    RunManifest, build_manifest, fingerprint_bytes, fingerprint_split, hash_json,
+)
 
 
 @dataclass
@@ -65,6 +69,10 @@ class _ExecutionContext:
     model: Any = None
     checkpoints: List[str] = field(default_factory=list)
     metrics: Dict[str, float] = field(default_factory=dict)
+    capture: bool = False
+    source_index: Optional[pd.Index] = None
+    dataset_fingerprint: Optional[Dict[str, Any]] = None
+    split_fingerprint: Optional[Dict[str, Any]] = None
 
 
 class PandasExecutionError(RuntimeError):
@@ -93,6 +101,7 @@ class PandasBackend:
         else:
             self.seed = int(seed)
         self.data_root = Path(data_root) if data_root is not None else Path.cwd()
+        self.requested_num_threads = context.num_threads if context is not None else None
 
     def supports(self, plan: ExecutionPlan) -> SupportReport:
         unsupported: List[str] = []
@@ -125,39 +134,34 @@ class PandasBackend:
         return SupportReport(supported=True)
 
     def execute(self, plan: ExecutionPlan) -> RunResult:
+        result, _ = self._execute_plan(plan, capture=False)
+        return result
+
+    def execute_with_manifest(self, plan: ExecutionPlan) -> tuple[RunResult, Optional[RunManifest]]:
+        """Execute once and capture observed evidence; failed runs have no manifest."""
+        return self._execute_plan(plan, capture=True)
+
+    def _execute_plan(self, plan: ExecutionPlan, *, capture: bool) -> tuple[RunResult, Optional[RunManifest]]:
+        def failure(detail):
+            return RunResult(experiment=plan.experiment_name, backend=self.name,
+                             status=RunStatus.FAILED, ir_version=plan.ir_version,
+                             detail=detail), None
+
         report = self.supports(plan)
         if not report.supported:
-            return RunResult(
-                experiment=plan.experiment_name,
-                backend=self.name,
-                status=RunStatus.FAILED,
-                ir_version=plan.ir_version,
-                detail=report.reason,
-            )
+            return failure(report.reason)
 
-        ctx = _ExecutionContext()
+        ctx = _ExecutionContext(capture=capture)
         try:
-            ctx.df = self._load_dataset(plan)
+            ctx.df = self._load_dataset(plan, ctx)
             for op in plan.all_ops:
                 self._dispatch(op, ctx, plan)
+            manifest = self._build_manifest(plan, ctx) if capture else None
         except PandasExecutionError as exc:
-            return RunResult(
-                experiment=plan.experiment_name,
-                backend=self.name,
-                status=RunStatus.FAILED,
-                ir_version=plan.ir_version,
-                detail=str(exc),
-            )
-        except (FileNotFoundError, KeyError, ValueError) as exc:
-            # Plan-level errors: missing files, missing columns, bad params.
-            # Per the ExecutionBackend contract, return FAILED rather than raising.
-            return RunResult(
-                experiment=plan.experiment_name,
-                backend=self.name,
-                status=RunStatus.FAILED,
-                ir_version=plan.ir_version,
-                detail=f"{type(exc).__name__}: {exc}",
-            )
+            return failure(str(exc))
+        except (OSError, KeyError, ValueError, ImportError) as exc:
+            # Includes missing dataset files, invalid plans and missing Parquet engines.
+            return failure(f"{type(exc).__name__}: {exc}")
 
         return RunResult(
             experiment=plan.experiment_name,
@@ -166,21 +170,58 @@ class PandasBackend:
             ir_version=plan.ir_version,
             metrics=dict(ctx.metrics),
             detail=f"Executed {len(plan.all_ops)} ops; checkpoints={ctx.checkpoints}",
+        ), manifest
+
+    def _build_manifest(self, plan: ExecutionPlan, ctx: _ExecutionContext) -> RunManifest:
+        assert ctx.dataset_fingerprint is not None and ctx.split_fingerprint is not None
+        assert ctx.model is not None
+        dataset = next(ds for ds in plan.datasets if ds.qualified_name == plan.pipeline.input_dataset)
+        # Only the selected dataset and effective ordered operations affect this plan.
+        # Paths/unused datasets are not a part of the semantic plan identity.
+        plan_payload = {
+            "ir_version": plan.ir_version, "dataset": {"name": dataset.qualified_name, "schema": dataset.schema},
+            "operations": [{"type": type(op).__name__, "fields": asdict(op)} for op in plan.all_ops],
+            "model": {"type": plan.model.type_name, "params": plan.model.params},
+        }
+        return build_manifest(
+            provenance="observed_pandas", experiment=f"{plan.timeline}:{plan.experiment_name}",
+            dataset=ctx.dataset_fingerprint, split=ctx.split_fingerprint,
+            model={"type": plan.model.type_name, "declared_params": plan.model.params,
+                   "effective_params": ctx.model.get_params(deep=False)},
+            configuration={"backend": self.name, "ir_version": plan.ir_version,
+                           "plan_sha256": hash_json(plan_payload), "seed": self.seed,
+                           "requested_num_threads": self.requested_num_threads,
+                           "evaluation": "shuffled_holdout", "train_ratio": ctx.train_ratio,
+                           "target": ctx.target, "features": list(ctx.features or ()),
+                           "metric_names": list(plan.metrics)},
+            metrics=ctx.metrics,
         )
 
     # ---- helpers ----
 
-    def _load_dataset(self, plan: ExecutionPlan) -> pd.DataFrame:
+    def _load_dataset(self, plan: ExecutionPlan, ctx: _ExecutionContext) -> pd.DataFrame:
         target_qname = plan.pipeline.input_dataset
         for ds in plan.datasets:
             if ds.qualified_name == target_qname:
                 source_path = self.data_root / ds.source
+                if ctx.capture:
+                    # Hash precisely the snapshot fed into the parser, not a second
+                    # read of the path. This opt-in path supports local CSV/Parquet.
+                    suffix = source_path.suffix.lower()
+                    if suffix not in (".csv", ".parquet"):
+                        raise PandasExecutionError("Manifest capture requires a local .csv or .parquet file.")
+                    raw = source_path.read_bytes()
+                    ctx.dataset_fingerprint = {**fingerprint_bytes(raw), "dataset": target_qname, "format": suffix[1:]}
+                    reader = pd.read_parquet if suffix == ".parquet" else pd.read_csv
+                    df = reader(BytesIO(raw))
+                    if not df.index.is_unique:
+                        raise PandasExecutionError("Manifest capture requires a unique source index for row identity.")
+                    ctx.source_index = df.index.copy()
+                    return df
                 if str(ds.source).endswith(".parquet"):
                     return pd.read_parquet(source_path)
                 return pd.read_csv(source_path)
-        raise PandasExecutionError(
-            f"Dataset {target_qname!r} not found in plan.datasets"
-        )
+        raise PandasExecutionError(f"Dataset {target_qname!r} not found in plan.datasets")
 
     def _dispatch(self, op: Op, ctx: _ExecutionContext, plan: ExecutionPlan) -> None:
         if isinstance(op, DeriveOp):
@@ -257,6 +298,14 @@ class PandasBackend:
         train, test = train_test_split(
             ctx.df, train_size=ctx.train_ratio, random_state=self.seed, shuffle=True,
         )
+        if ctx.capture:
+            assert ctx.source_index is not None
+            # Convert preserved source labels back to zero-based row positions,
+            # before reset_index discards the membership evidence.
+            ctx.split_fingerprint = fingerprint_split(
+                ctx.source_index.get_indexer(train.index), ctx.source_index.get_indexer(test.index),
+                row_count=len(ctx.source_index),
+            )
         ctx.train_df = train.reset_index(drop=True)
         ctx.test_df = test.reset_index(drop=True)
         X_train = ctx.train_df[list(ctx.features)]

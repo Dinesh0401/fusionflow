@@ -88,8 +88,12 @@ def fingerprint_split(train_indices: Iterable[int], test_indices: Iterable[int],
 
 def capture_environment() -> dict[str, Any]:
     """Record selected runtime facts, not a full dependency lockfile or host identity."""
-    from fusionflow import __version__
-    versions = {"fusionflow": __version__}
+    import fusionflow
+    versions = {"fusionflow": fusionflow.__version__}
+    # Distinguish local/development builds with identical package version strings.
+    root = Path(fusionflow.__file__).parent
+    sources = sorted(root.rglob("*.py"))
+    source_digest = hash_json({p.relative_to(root).as_posix(): fingerprint_file(p)["sha256"] for p in sources}) if sources else None
     for package in ("numpy", "pandas", "scikit-learn", "scipy", "threadpoolctl", "pyarrow", "fastparquet"):
         try:
             versions[package] = metadata.version(package)
@@ -105,6 +109,7 @@ def capture_environment() -> dict[str, Any]:
         pass
     return {"python": platform.python_version(), "implementation": platform.python_implementation(),
             "system": platform.system(), "machine": platform.machine(), "packages": versions,
+            "fusionflow_source_sha256": source_digest,
             "thread_env": {key: os.environ.get(key) for key in (
                 "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "PYTHONHASHSEED")},
             "observed_threadpools": runtime_threads}
